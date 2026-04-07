@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    container_name: mms-postgres
+    environment:
+      POSTGRES_USER: mms_user
+      POSTGRES_PASSWORD: mms_password_dev
+      POSTGRES_DB: matter_management_db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mms_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mms-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mms-backend
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://mms_user:mms_password_dev@postgres:5432/matter_management_db
+      JWT_SECRET: your-secret-key-change-in-production
+      PORT: 3001
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend/src:/app/src
+      - backend_node_modules:/app/node_modules
+    networks:
+      - mms-network
+    command: npm run dev
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: mms-frontend
+    environment:
+      VITE_API_URL: http://localhost:3001
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/src:/app/src
+      - frontend_node_modules:/app/node_modules
+    networks:
+      - mms-network
+    command: npm run dev
+
+volumes:
+  postgres_data:
+  backend_node_modules:
+  frontend_node_modules:
+
+networks:
+  mms-network:
+    driver: bridge
