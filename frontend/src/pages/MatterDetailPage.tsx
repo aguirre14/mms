@@ -1,12 +1,24 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { matterService, documentService, taskService, userService } from '../services/api'
-import { ActivityItem, Comment, Document, Matter, Task, TaskPriority, User } from '../types'
+import { matterService, documentService, taskService, timeEntryService, userService } from '../services/api'
+import { ActivityItem, BillingSummary, Comment, Document, Matter, Task, TaskPriority, TimeEntry, User } from '../types'
 import { useAuthStore } from '../store/authStore'
-import { Download, MessageSquare, Pencil, Plus, Trash2, Upload } from 'lucide-react'
+import { Download, DollarSign, MessageSquare, Pencil, Plus, Timer, Trash2, Upload } from 'lucide-react'
 
 const canEditMatter = (role?: string) =>
   role === 'admin' || role === 'attorney' || role === 'paralegal'
+
+const canDeleteTimeEntry = (role: string | undefined, currentUserId: string | undefined, entry: TimeEntry) => {
+  if (role === 'admin' || role === 'attorney') {
+    return true
+  }
+
+  if (role === 'paralegal') {
+    return currentUserId === entry.user_id
+  }
+
+  return false
+}
 
 const priorityStyles: Record<TaskPriority, string> = {
   low: 'bg-slate-100 text-slate-700',
@@ -21,20 +33,30 @@ export default function MatterDetailPage() {
   const [matter, setMatter] = useState<Matter | null>(null)
   const [documents, setDocuments] = useState<Document[]>([])
   const [tasks, setTasks] = useState<Task[]>([])
+  const [timeEntries, setTimeEntries] = useState<TimeEntry[]>([])
+  const [billingSummary, setBillingSummary] = useState<BillingSummary>({
+    entry_count: 0,
+    total_hours: 0,
+    total_value: 0,
+  })
   const [comments, setComments] = useState<Comment[]>([])
   const [activity, setActivity] = useState<ActivityItem[]>([])
   const [assignableUsers, setAssignableUsers] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
   const [uploadingDocument, setUploadingDocument] = useState(false)
   const [creatingTask, setCreatingTask] = useState(false)
+  const [creatingTimeEntry, setCreatingTimeEntry] = useState(false)
   const [submittingComment, setSubmittingComment] = useState(false)
   const [updatingTaskId, setUpdatingTaskId] = useState<string | null>(null)
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null)
+  const [deletingTimeEntryId, setDeletingTimeEntryId] = useState<string | null>(null)
   const [documentError, setDocumentError] = useState('')
   const [taskError, setTaskError] = useState('')
+  const [timeEntryError, setTimeEntryError] = useState('')
   const [commentError, setCommentError] = useState('')
   const [showTaskForm, setShowTaskForm] = useState(false)
-  const [activeTab, setActiveTab] = useState<'overview' | 'documents' | 'tasks'>('overview')
+  const [showTimeEntryForm, setShowTimeEntryForm] = useState(false)
+  const [activeTab, setActiveTab] = useState<'overview' | 'documents' | 'tasks' | 'billing'>('overview')
   const [commentContent, setCommentContent] = useState('')
   const [taskForm, setTaskForm] = useState({
     title: '',
@@ -42,6 +64,12 @@ export default function MatterDetailPage() {
     assigned_to: '',
     due_date: '',
     priority: 'medium' as TaskPriority,
+  })
+  const [timeEntryForm, setTimeEntryForm] = useState({
+    hours: '',
+    description: '',
+    date: new Date().toISOString().slice(0, 10),
+    rate_per_hour: '',
   })
   const [editingTaskForm, setEditingTaskForm] = useState({
     title: '',
@@ -63,10 +91,12 @@ export default function MatterDetailPage() {
     if (!id) return
     try {
       setLoading(true)
-      const [matterRes, docsRes, tasksRes, commentsRes, activityRes] = await Promise.all([
+      const [matterRes, docsRes, tasksRes, timeEntryRes, billingSummaryRes, commentsRes, activityRes] = await Promise.all([
         matterService.getById(id),
         documentService.getByMatter(id),
         taskService.getByMatter(id),
+        timeEntryService.getByMatter(id),
+        timeEntryService.getMatterSummary(id),
         matterService.getComments(id),
         matterService.getActivity(id),
       ])
@@ -74,12 +104,79 @@ export default function MatterDetailPage() {
       setMatter(matterRes.data)
       setDocuments(docsRes.data)
       setTasks(tasksRes.data)
+      setTimeEntries(timeEntryRes.data)
+      setBillingSummary(billingSummaryRes.data)
       setComments(commentsRes.data)
       setActivity(activityRes.data)
     } catch (error) {
       console.error('Error fetching data:', error)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleCreateTimeEntry = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!id) return
+
+    setTimeEntryError('')
+    setCreatingTimeEntry(true)
+
+    try {
+      const response = await timeEntryService.create(
+        id,
+        Number(timeEntryForm.hours),
+        timeEntryForm.description,
+        timeEntryForm.date,
+        timeEntryForm.rate_per_hour ? Number(timeEntryForm.rate_per_hour) : undefined
+      )
+      setTimeEntries((current) => [response.data, ...current])
+      setBillingSummary((current) => ({
+        entry_count: current.entry_count + 1,
+        total_hours: current.total_hours + Number(response.data.hours),
+        total_value:
+          current.total_value +
+          Number(response.data.hours) * Number(response.data.rate_per_hour || 0),
+      }))
+      setTimeEntryForm({
+        hours: '',
+        description: '',
+        date: new Date().toISOString().slice(0, 10),
+        rate_per_hour: '',
+      })
+      setShowTimeEntryForm(false)
+    } catch (error: any) {
+      console.error('Error creating time entry:', error)
+      setTimeEntryError(error.response?.data?.error || 'Could not create time entry')
+    } finally {
+      setCreatingTimeEntry(false)
+    }
+  }
+
+  const handleDeleteTimeEntry = async (timeEntryId: string) => {
+    if (!window.confirm('Delete this time entry?')) return
+
+    setDeletingTimeEntryId(timeEntryId)
+    try {
+      const entryToDelete = timeEntries.find((entry) => entry.id === timeEntryId)
+      await timeEntryService.delete(timeEntryId)
+      setTimeEntries((current) => current.filter((entry) => entry.id !== timeEntryId))
+      if (entryToDelete) {
+        setBillingSummary((current) => ({
+          entry_count: Math.max(0, current.entry_count - 1),
+          total_hours: Math.max(0, current.total_hours - Number(entryToDelete.hours)),
+          total_value: Math.max(
+            0,
+            current.total_value -
+              Number(entryToDelete.hours) * Number(entryToDelete.rate_per_hour || 0)
+          ),
+        }))
+      }
+    } catch (error: any) {
+      console.error('Error deleting time entry:', error)
+      setTimeEntryError(error.response?.data?.error || 'Could not delete time entry')
+    } finally {
+      setDeletingTimeEntryId(null)
     }
   }
 
@@ -314,7 +411,7 @@ export default function MatterDetailPage() {
       </div>
 
       <div className="mb-6 border-b border-gray-200">
-        <div className="flex gap-8">
+        <div className="flex flex-wrap gap-8">
           <button
             onClick={() => setActiveTab('overview')}
             className={`border-b-2 px-4 py-3 font-medium transition ${
@@ -344,6 +441,16 @@ export default function MatterDetailPage() {
             }`}
           >
             Tasks ({tasks.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('billing')}
+            className={`border-b-2 px-4 py-3 font-medium transition ${
+              activeTab === 'billing'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-gray-600 hover:text-gray-900'
+            }`}
+          >
+            Billing ({timeEntries.length})
           </button>
         </div>
       </div>
@@ -809,6 +916,210 @@ export default function MatterDetailPage() {
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {activeTab === 'billing' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="rounded-lg bg-white p-6 shadow">
+              <div className="flex items-center gap-3">
+                <div className="rounded-full bg-blue-100 p-3 text-blue-600">
+                  <Timer className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm text-gray-500">Logged Hours</p>
+                  <p className="text-2xl font-bold text-gray-900">
+                    {billingSummary.total_hours.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-lg bg-white p-6 shadow">
+              <div className="flex items-center gap-3">
+                <div className="rounded-full bg-emerald-100 p-3 text-emerald-600">
+                  <DollarSign className="h-5 w-5" />
+                </div>
+                <div>
+                  <p className="text-sm text-gray-500">Estimated Value</p>
+                  <p className="text-2xl font-bold text-gray-900">
+                    ${billingSummary.total_value.toFixed(2)}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-lg bg-white p-6 shadow">
+              <p className="text-sm text-gray-500">Entries</p>
+              <p className="mt-2 text-2xl font-bold text-gray-900">
+                {billingSummary.entry_count}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-lg bg-white p-6 shadow">
+            <div className="mb-4 flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-semibold">Time Entries</h2>
+                <p className="text-sm text-gray-500">
+                  Capture billable work directly from the matter.
+                </p>
+              </div>
+              {canEditMatter(user?.role) && (
+                <button
+                  onClick={() => setShowTimeEntryForm((current) => !current)}
+                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  Log Time
+                </button>
+              )}
+            </div>
+
+            {showTimeEntryForm && (
+              <form
+                onSubmit={handleCreateTimeEntry}
+                className="mb-6 space-y-4 rounded-lg border border-gray-200 p-4"
+              >
+                {timeEntryError && (
+                  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                    {timeEntryError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">Hours</label>
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.1"
+                      value={timeEntryForm.hours}
+                      onChange={(e) => setTimeEntryForm((current) => ({ ...current, hours: e.target.value }))}
+                      className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:ring-2 focus:ring-blue-500"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">Date</label>
+                    <input
+                      type="date"
+                      value={timeEntryForm.date}
+                      onChange={(e) => setTimeEntryForm((current) => ({ ...current, date: e.target.value }))}
+                      className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:ring-2 focus:ring-blue-500"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-sm font-medium text-gray-700">
+                      Rate Per Hour
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={timeEntryForm.rate_per_hour}
+                      onChange={(e) =>
+                        setTimeEntryForm((current) => ({
+                          ...current,
+                          rate_per_hour: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:ring-2 focus:ring-blue-500"
+                      placeholder="Optional"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-gray-700">Description</label>
+                  <textarea
+                    value={timeEntryForm.description}
+                    onChange={(e) =>
+                      setTimeEntryForm((current) => ({ ...current, description: e.target.value }))
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-4 py-2 focus:ring-2 focus:ring-blue-500"
+                    rows={3}
+                    placeholder="Describe the work completed..."
+                    required
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="submit"
+                    disabled={creatingTimeEntry}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {creatingTimeEntry ? 'Saving...' : 'Save Time Entry'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowTimeEntryForm(false)}
+                    className="rounded-lg bg-gray-200 px-4 py-2 text-gray-800 hover:bg-gray-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {!showTimeEntryForm && timeEntryError && (
+              <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+                {timeEntryError}
+              </div>
+            )}
+
+            {timeEntries.length === 0 ? (
+              <p className="text-gray-600">No time entries logged for this matter yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {timeEntries.map((entry) => {
+                  const entryValue = Number(entry.hours) * Number(entry.rate_per_hour || 0)
+                  const canDeleteEntry = canDeleteTimeEntry(user?.role, user?.id, entry)
+
+                  return (
+                    <div
+                      key={entry.id}
+                      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4 lg:flex-row lg:items-start lg:justify-between"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <p className="font-medium text-gray-900">{entry.description}</p>
+                          <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-medium text-blue-700">
+                            {Number(entry.hours).toFixed(2)} hrs
+                          </span>
+                          {entry.rate_per_hour !== null && entry.rate_per_hour !== undefined && (
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-700">
+                              ${Number(entry.rate_per_hour).toFixed(2)}/hr
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-4 text-sm text-gray-500">
+                          <span>
+                            {entry.first_name} {entry.last_name}
+                          </span>
+                          <span>{new Date(entry.date).toLocaleDateString()}</span>
+                          <span>Created {new Date(entry.created_at).toLocaleString()}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-4">
+                        <p className="text-sm font-medium text-gray-700">
+                          {entryValue > 0 ? `$${entryValue.toFixed(2)}` : 'No rate set'}
+                        </p>
+                        {canDeleteEntry && (
+                          <button
+                            type="button"
+                            disabled={deletingTimeEntryId === entry.id}
+                            onClick={() => handleDeleteTimeEntry(entry.id)}
+                            className="text-red-600 hover:text-red-800 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

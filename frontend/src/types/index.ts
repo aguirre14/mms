@@ -74,3 +74,24 @@ export interface ActivityItem {
   actor_name?: string
   created_at: string
 }
+
+export interface TimeEntry {
+  id: string
+  matter_id: string
+  user_id: string
+  hours: number
+  description: string
+  rate_per_hour?: number | null
+  date: string
+  created_at: string
+  first_name: string
+  last_name: string
+  email: string
+  role: UserRole
+}
+
+export interface BillingSummary {
+  entry_count: number
+  total_hours: number
+  total_value: number
+}
