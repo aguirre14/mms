@@ -1,25 +1,33 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { DollarSign, Timer } from 'lucide-react'
 import { useAuthStore } from '../store/authStore'
-import { matterService } from '../services/api'
-import { ActivityItem, Matter } from '../types'
+import { matterService, timeEntryService } from '../services/api'
+import { ActivityItem, BillingSummary, Matter } from '../types'
 
 export default function DashboardPage() {
   const user = useAuthStore((s) => s.user)
   const [matters, setMatters] = useState<Matter[]>([])
   const [activity, setActivity] = useState<ActivityItem[]>([])
+  const [billingSummary, setBillingSummary] = useState<BillingSummary>({
+    entry_count: 0,
+    total_hours: 0,
+    total_value: 0,
+  })
   const [loading, setLoading] = useState(true)
   const recentMatters = matters.slice(0, 5)
 
   useEffect(() => {
     const fetchDashboardData = async () => {
       try {
-        const [mattersResponse, activityResponse] = await Promise.all([
+        const [mattersResponse, activityResponse, billingResponse] = await Promise.all([
           matterService.getAll(),
           matterService.getRecentActivity(),
+          timeEntryService.getSummary(),
         ])
         setMatters(mattersResponse.data)
         setActivity(activityResponse.data)
+        setBillingSummary(billingResponse.data)
       } catch (error) {
         console.error('Error fetching dashboard data:', error)
       } finally {
@@ -37,7 +45,7 @@ export default function DashboardPage() {
         <p className="text-gray-600">Keep up with your matters, team activity, and open work.</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-4">
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-3 xl:grid-cols-6">
         <div className="rounded-lg bg-white p-6 shadow">
           <p className="text-sm text-gray-600">Total Matters</p>
           <p className="text-3xl font-bold text-blue-600">{matters.length}</p>
@@ -57,6 +65,32 @@ export default function DashboardPage() {
         <div className="rounded-lg bg-white p-6 shadow">
           <p className="text-sm text-gray-600">Your Role</p>
           <p className="text-2xl font-bold capitalize text-gray-900">{user?.role}</p>
+        </div>
+        <div className="rounded-lg bg-white p-6 shadow">
+          <div className="flex items-center gap-3">
+            <div className="rounded-full bg-blue-100 p-3 text-blue-600">
+              <Timer className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm text-gray-600">Logged Hours</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {billingSummary.total_hours.toFixed(2)}
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="rounded-lg bg-white p-6 shadow">
+          <div className="flex items-center gap-3">
+            <div className="rounded-full bg-emerald-100 p-3 text-emerald-600">
+              <DollarSign className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-sm text-gray-600">Estimated Billables</p>
+              <p className="text-2xl font-bold text-gray-900">
+                ${billingSummary.total_value.toFixed(2)}
+              </p>
+            </div>
+          </div>
         </div>
       </div>
 

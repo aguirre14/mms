@@ -8,6 +8,7 @@ import matterRoutes from './routes/matters';
 import documentRoutes from './routes/documents';
 import userRoutes from './routes/users';
 import taskRoutes from './routes/tasks';
+import timeEntryRoutes from './routes/timeEntries';
 
 import { authenticateToken } from './middleware/auth';
 import { errorHandler } from './middleware/errorHandler';
@@ -35,6 +36,7 @@ app.use('/api/users', authenticateToken, userRoutes);
 app.use('/api/matters', authenticateToken, matterRoutes);
 app.use('/api/documents', authenticateToken, documentRoutes);
 app.use('/api/tasks', authenticateToken, taskRoutes);
+app.use('/api/time-entries', authenticateToken, timeEntryRoutes);
 
 // 404 handler
 app.use((req: Request, res: Response) => {

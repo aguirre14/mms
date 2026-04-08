@@ -81,4 +81,13 @@ export const taskService = {
   delete: (taskId: string) => api.delete(`/tasks/${taskId}`),
 }
 
+export const timeEntryService = {
+  create: (matterId: string, hours: number, description: string, date: string, rate_per_hour?: number) =>
+    api.post(`/time-entries/matter/${matterId}`, { hours, description, date, rate_per_hour }),
+  getByMatter: (matterId: string) => api.get(`/time-entries/matter/${matterId}`),
+  getSummary: () => api.get('/time-entries/summary'),
+  getMatterSummary: (matterId: string) => api.get(`/time-entries/matter/${matterId}/summary`),
+  delete: (timeEntryId: string) => api.delete(`/time-entries/${timeEntryId}`),
+}
+
 export default api
